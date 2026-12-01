@@ -2,6 +2,8 @@ import { VersionedTransaction } from '@solana/web3.js';
 import { emptySignatureSlots } from '@ardrive/turbo-sdk/web';
 import type { ArNSOwnerSigner } from '@ardrive/turbo-sdk/web';
 
+import { oldSignOrderRequested } from './signOrderSwitch';
+
 /**
  * The ANT owner's half of a gas-sponsored ArNS action, backed by a browser
  * wallet.
@@ -88,6 +90,77 @@ export function assertOwnerSlotOnly(slots: number): void {
   );
 }
 
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+const isEmptySignature = (sig: Uint8Array) => sig.every((byte) => byte === 0);
+
+/** Shown when a wallet rewrites the message it was asked to sign. */
+export const WALLET_CHANGED_TRANSACTION_MESSAGE =
+  'Your wallet changed the transaction before signing it, so it can no longer be submitted. Nothing was sent. Please try again.';
+
+/**
+ * Have the wallet sign FIRST, as if it were the only signer.
+ *
+ * Turbo returns the transaction already signed by its fee payer (and, for a
+ * purchase, by the new asset's mint key), leaving the owner's slot as the only
+ * empty one. Phantom treats "someone else signed this before you" as a reason
+ * to show its transaction warning, and its guidance is explicit: "have Phantom
+ * sign first, then collect the other signatures on the transaction Phantom
+ * returns."
+ *
+ * Every Solana signature covers the MESSAGE, not the other signatures, so the
+ * order they are attached in does not matter on chain. So: set Turbo's
+ * signatures aside, hand the wallet the bare message, then put them back
+ * around the owner's. The bytes that reach `/sign` are identical to signing in
+ * the old order.
+ *
+ * That holds only if the wallet signed the message it was given. A wallet that
+ * rewrites it (a compute-budget change, an added instruction) produces an owner
+ * signature Turbo's no longer matches, and the service would reject the
+ * transaction after the user approved it. Refuse here instead, before anything
+ * is sent.
+ */
+export async function signAsFirstSigner(
+  transaction: VersionedTransaction,
+  ownerAddress: string,
+  signTransaction: (tx: VersionedTransaction) => Promise<VersionedTransaction>,
+): Promise<VersionedTransaction> {
+  const { message } = transaction;
+  const signerKeys = message.staticAccountKeys
+    .slice(0, message.header.numRequiredSignatures)
+    .map((key) => key.toBase58());
+  const ownerIndex = signerKeys.indexOf(ownerAddress);
+  if (ownerIndex === -1) {
+    throw new Error(
+      "This request is not addressed to your wallet: the name's owner is not one of its signers.",
+    );
+  }
+
+  const messageBytes = message.serialize();
+  // Copies, so a wallet that signs in place cannot touch them.
+  const presigned = transaction.signatures.map((sig) => Uint8Array.from(sig));
+
+  // A fresh transaction over the same message carries all-zero signatures.
+  const signed = await signTransaction(new VersionedTransaction(message));
+
+  if (!sameBytes(signed.message.serialize(), messageBytes)) {
+    throw new Error(WALLET_CHANGED_TRANSACTION_MESSAGE);
+  }
+  const ownerSignature = signed.signatures[ownerIndex];
+  if (!ownerSignature || isEmptySignature(ownerSignature)) {
+    throw new Error('Your wallet returned the transaction without signing it.');
+  }
+
+  const signatures = presigned.map((sig, i) =>
+    i === ownerIndex ? Uint8Array.from(ownerSignature) : sig,
+  );
+  return new VersionedTransaction(message, signatures);
+}
+
 export function browserArNSOwnerSigner({
   address,
   signTransaction,
@@ -111,6 +184,13 @@ export function browserArNSOwnerSigner({
       const transaction = VersionedTransaction.deserialize(
         fromBase64(transactionBase64),
       );
+      // TEMPORARY A/B switch: see signOrderSwitch.ts.
+      if (!oldSignOrderRequested()) {
+        return toBase64(
+          (await signAsFirstSigner(transaction, address, signTransaction)).serialize(),
+        );
+      }
+      console.info('[arns] old sign order: wallet sees Turbo presigned');
       const signed = await signTransaction(transaction);
 
       /*
