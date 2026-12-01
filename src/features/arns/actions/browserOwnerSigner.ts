@@ -2,6 +2,8 @@ import { VersionedTransaction } from '@solana/web3.js';
 import { emptySignatureSlots } from '@ardrive/turbo-sdk/web';
 import type { ArNSOwnerSigner } from '@ardrive/turbo-sdk/web';
 
+import { oldSignOrderRequested } from './signOrderSwitch';
+
 /**
  * The ANT owner's half of a gas-sponsored ArNS action, backed by a browser
  * wallet.
@@ -159,24 +161,6 @@ export async function signAsFirstSigner(
   return new VersionedTransaction(message, signatures);
 }
 
-/**
- * TEMPORARY, for the Phantom warning A/B test: `localStorage` key
- * `arns-sign-order` set to `legacy` hands the wallet Turbo's presigned
- * transaction, as before. Remove once the test is done.
- */
-export const LEGACY_SIGN_ORDER_KEY = 'arns-sign-order';
-
-function legacySignOrderRequested(): boolean {
-  try {
-    return (
-      typeof localStorage !== 'undefined' &&
-      localStorage.getItem(LEGACY_SIGN_ORDER_KEY) === 'legacy'
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function browserArNSOwnerSigner({
   address,
   signTransaction,
@@ -200,12 +184,13 @@ export function browserArNSOwnerSigner({
       const transaction = VersionedTransaction.deserialize(
         fromBase64(transactionBase64),
       );
-      if (!legacySignOrderRequested()) {
+      // TEMPORARY A/B switch: see signOrderSwitch.ts.
+      if (!oldSignOrderRequested()) {
         return toBase64(
           (await signAsFirstSigner(transaction, address, signTransaction)).serialize(),
         );
       }
-      console.info('[arns] legacy sign order: wallet sees Turbo presigned');
+      console.info('[arns] old sign order: wallet sees Turbo presigned');
       const signed = await signTransaction(transaction);
 
       /*

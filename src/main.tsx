@@ -8,6 +8,10 @@ import './styles/globals.css';
 import { suppressPrivyDOMWarnings } from './utils/suppressPrivyWarnings';
 suppressPrivyDOMWarnings();
 
+// TEMPORARY: Phantom warning A/B test (?sign-order=old|new). Remove after.
+import { captureSignOrderFromUrl } from './features/arns/actions/signOrderSwitch';
+captureSignOrderFromUrl();
+
 // Service worker registration moved to BrowsePage to avoid affecting main bundle
 // The SW will be registered when user first visits /browse
 

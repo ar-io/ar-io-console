@@ -9,12 +9,12 @@ import {
 } from '@solana/web3.js';
 
 import {
-  LEGACY_SIGN_ORDER_KEY,
   WALLET_CHANGED_TRANSACTION_MESSAGE,
   assertOwnerSlotOnly,
   browserArNSOwnerSigner,
   signAsFirstSigner,
 } from './browserOwnerSigner';
+import { SIGN_ORDER_SESSION_KEY } from './signOrderSwitch';
 
 const BLOCKHASH = '11111111111111111111111111111111';
 
@@ -361,9 +361,9 @@ describe('browserArNSOwnerSigner sign order switch', () => {
     expect(emptySlots(fromBase64(result))).toBe(0);
   });
 
-  it('with the legacy switch, hands over the presigned transaction', async () => {
-    const store = new Map([[LEGACY_SIGN_ORDER_KEY, 'legacy']]);
-    vi.stubGlobal('localStorage', {
+  it('in a tab opened with ?sign-order=old, hands over the presigned transaction', async () => {
+    const store = new Map([[SIGN_ORDER_SESSION_KEY, 'old']]);
+    vi.stubGlobal('sessionStorage', {
       getItem: (k: string) => store.get(k) ?? null,
     });
     try {
