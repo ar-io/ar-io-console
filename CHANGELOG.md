@@ -2,6 +2,12 @@
 
 All notable changes to the ar.io Console are documented in this file.
 
+## [4.11.4] - 2026-12-04
+
+### Changed
+- **The Console no longer loads Plausible analytics.** It makes no
+  analytics requests.
+
 ## [4.11.3] - 2026-10-21
 
 ### Changed
