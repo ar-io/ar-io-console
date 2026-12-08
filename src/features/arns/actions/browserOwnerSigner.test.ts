@@ -8,7 +8,7 @@ import {
 } from '@solana/web3.js';
 
 import {
-  assertOwnerSlotOnly,
+  assertOwnerCanSign,
   browserArNSOwnerSigner,
 } from './browserOwnerSigner';
 
@@ -44,17 +44,23 @@ function emptySlots(tx: VersionedTransaction): number {
   return tx.signatures.filter((s) => s.every((b) => b === 0)).length;
 }
 
-describe('assertOwnerSlotOnly', () => {
+describe('assertOwnerCanSign', () => {
   it('accepts the single slot Turbo leaves after fee-payer signing', () => {
-    expect(() => assertOwnerSlotOnly(1)).not.toThrow();
+    expect(assertOwnerCanSign(1, 2)).toBe('turbo-first');
+  });
+
+  it('accepts an owner-first transaction where nothing is signed yet', () => {
+    // A record write (Turbo + owner) and a spawn (Turbo + mint + owner).
+    expect(assertOwnerCanSign(2, 2)).toBe('owner-first');
+    expect(assertOwnerCanSign(3, 3)).toBe('owner-first');
   });
 
   it('refuses an already-signed action and points at the status check', () => {
-    expect(() => assertOwnerSlotOnly(0)).toThrow(/already been signed/);
+    expect(() => assertOwnerCanSign(0, 2)).toThrow(/already been signed/);
   });
 
-  it('refuses a transaction wanting signers we cannot supply', () => {
-    expect(() => assertOwnerSlotOnly(2)).toThrow(/2 more signatures/);
+  it('refuses a partly signed transaction wanting signers we cannot supply', () => {
+    expect(() => assertOwnerCanSign(2, 3)).toThrow(/2 more signatures/);
   });
 });
 
@@ -110,6 +116,50 @@ describe('browserArNSOwnerSigner', () => {
     }).signTransaction(toBase64(prepared()));
 
     expect(emptySlots(fromBase64(result))).toBe(0);
+  });
+
+  it('signs an owner-first transaction, leaving Turbo its slot to fill', async () => {
+    const unsigned = buildTransaction(feePayer, owner);
+
+    const result = await signerFor(async (tx) => {
+      tx.sign([owner]);
+      return tx;
+    }).signTransaction(toBase64(unsigned));
+
+    const returned = fromBase64(result);
+    // Turbo co-signs at /sign; only the owner's slot is filled here.
+    expect(emptySlots(returned)).toBe(1);
+    expect(returned.signatures[0].every((b) => b === 0)).toBe(true);
+  });
+
+  it("passes the wallet's own changes through on owner-first", async () => {
+    // Phantom adds guard instructions before signing. Sending back the
+    // original bytes with a signature over the edited message would fail.
+    const edited = new VersionedTransaction(
+      new TransactionMessage({
+        payerKey: feePayer.publicKey,
+        recentBlockhash: BLOCKHASH,
+        instructions: [
+          SystemProgram.transfer({
+            fromPubkey: owner.publicKey,
+            toPubkey: new PublicKey(BLOCKHASH),
+            lamports: 1,
+          }),
+          SystemProgram.transfer({
+            fromPubkey: owner.publicKey,
+            toPubkey: new PublicKey(BLOCKHASH),
+            lamports: 2,
+          }),
+        ],
+      }).compileToV0Message(),
+    );
+    edited.sign([owner]);
+
+    const result = await signerFor(async () => edited).signTransaction(
+      toBase64(buildTransaction(feePayer, owner)),
+    );
+
+    expect(result).toBe(toBase64(edited));
   });
 
   it('never opens the wallet when the slot assertion fails', async () => {
