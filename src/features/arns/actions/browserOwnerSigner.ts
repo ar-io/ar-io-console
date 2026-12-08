@@ -67,24 +67,37 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 /**
- * Throw unless Turbo left exactly one signature slot for the owner.
+ * Throw unless this is a transaction the owner can sign, and say which order.
+ *
+ * Two shapes are signable (ar-io-bundler `signOrder`):
+ *
+ * - `turbo-first`: Turbo has signed as fee payer and left exactly one empty
+ *   slot, the owner's.
+ * - `owner-first` (`ARNS_OWNER_SIGNS_FIRST`): nothing is signed yet. The owner
+ *   signs first and Turbo co-signs at /sign. This is the order Phantom asks
+ *   for: it flags, and on console.ar.io blocks, a transaction someone else
+ *   signed first, and it may add its own guard instructions before signing,
+ *   which only works while no one else has signed.
  *
  * Checked BEFORE the wallet opens, so a malformed or already-signed action
  * becomes a clear message instead of a rejection the user reads as their wallet
  * misbehaving. Zero empty slots is nearly always a stale action being retried,
  * where the fix is to read its status by nonce rather than sign again.
  */
-export function assertOwnerSlotOnly(slots: number): void {
-  if (slots === 1) return;
-
-  if (slots === 0) {
+export function assertOwnerCanSign(
+  emptySlots: number,
+  requiredSignatures: number,
+): 'turbo-first' | 'owner-first' {
+  if (emptySlots === 0) {
     throw new Error(
       'This request has already been signed. Check its status before signing again.',
     );
   }
+  if (emptySlots === 1) return 'turbo-first';
+  if (emptySlots === requiredSignatures) return 'owner-first';
 
   throw new Error(
-    `This request expects ${slots} more signatures; only the name's owner can be signed for here.`,
+    `This request expects ${emptySlots} more signatures; only the name's owner can be signed for here.`,
   );
 }
 
@@ -98,18 +111,22 @@ export function browserArNSOwnerSigner({
 
     async signTransaction(transactionBase64: string): Promise<string> {
       /*
-        Sign the exact bytes Turbo returned.
+        Sign the bytes Turbo returned; never rebuild them.
 
-        Turbo's fee-payer signature covers this serialization, so a transaction
-        that is rebuilt or re-compiled — even into something semantically
-        identical — carries a signature over different bytes and is rejected on
-        submission. Deserialize, add one signature, re-serialize. Never
-        reconstruct.
+        Turbo-first: Turbo's fee-payer signature covers this serialization, so
+        a rebuilt or re-compiled transaction, even a semantically identical
+        one, is rejected on submission. Owner-first: nothing is signed yet, and
+        the wallet may legitimately change the message (Phantom adds guard
+        instructions); Turbo checks what changed and signs last. Either way,
+        deserialize, let the wallet sign, and send back exactly what it
+        returned.
       */
-      assertOwnerSlotOnly(emptySignatureSlots(transactionBase64));
-
       const transaction = VersionedTransaction.deserialize(
         fromBase64(transactionBase64),
+      );
+      assertOwnerCanSign(
+        emptySignatureSlots(transactionBase64),
+        transaction.message.header.numRequiredSignatures,
       );
       const signed = await signTransaction(transaction);
 

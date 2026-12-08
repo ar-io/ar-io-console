@@ -115,7 +115,7 @@ export {
 // `setArNSRecord` and friends. What lives here is the half the SDK cannot own:
 // the browser wallet that signs, and honest copy about what is sponsored.
 export {
-  assertOwnerSlotOnly,
+  assertOwnerCanSign,
   browserArNSOwnerSigner,
 } from './actions/browserOwnerSigner';
 export { antRecordWriter } from './records/antWriter';
